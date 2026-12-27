@@ -17,6 +17,8 @@ Anyone with direct access to the library share (SMB, NFS, Syncthing, another app
 
 Before the row is created the server checks the library folder can be written. If not: `409` with `errorCode: "INK_STORAGE_UNWRITABLE"`, and no row is created.
 
+A demo-restricted account gets `403` and no row.
+
 An ink annotation cannot be restyled: `PATCH` with `style` on it answers `400`. `note` and `color` can change.
 
 ## Listing
@@ -77,3 +79,7 @@ Deletes the drawing files and keeps the row. `204`, or `404` as above. Deleting 
 - KOReader and Kobo never receive ink rows; readers that do not ask with `includeInk=true` never see them.
 
 Not handled: a library removed from BookOrbit, a book whose folder is moved outside BookOrbit, and books cleaned up as missing leave their ink folder on disk.
+
+## Migration 0148
+
+`0148_annotation_ink_style` only widens `annotations_style_chk` to allow `ink`. Reverting it puts the old check back, which fails while any `style = 'ink'` row exists. Before a revert, delete the ink rows (`delete from annotations where style = 'ink'`) and their `.bookorbit-ink` folders.

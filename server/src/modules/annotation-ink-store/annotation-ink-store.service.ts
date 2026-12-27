@@ -330,6 +330,14 @@ export class AnnotationInkStore implements OnModuleInit {
       const userDir = join(root, userEntry);
       for (const name of await listDir(userDir)) {
         const match = INK_FILE_PATTERN.exec(name);
+        if (
+          match &&
+          !(await stat(join(userDir, name)).then(
+            (info) => info.isFile(),
+            () => false,
+          ))
+        )
+          continue;
         if (match) {
           files.push({ path: join(userDir, name), userId: Number(userEntry), annotationId: Number(match[1]) });
         } else if (TEMP_FILE_PATTERN.test(name)) {

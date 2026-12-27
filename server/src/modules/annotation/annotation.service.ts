@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Permission } from '@bookorbit/types';
 
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 
@@ -112,6 +113,8 @@ export class AnnotationService {
       if (dto.pdf && file.format?.toLowerCase() !== 'pdf') throw new BadRequestException('PDF annotations require a PDF book file');
     }
     const isInk = dto.style === INK_ANNOTATION_STYLE;
+    // A demo account cannot upload ink, so it must not get a row it can never fill.
+    if (isInk && user.permissions?.includes(Permission.DemoRestricted)) throw new ForbiddenException('Demo-restricted account cannot save ink');
     // Checked before the row exists, so a read-only library never gets an ink annotation without ink.
     if (isInk) await this.inkStore.assertWritable(bookId);
     const startedAtMs = Date.now();

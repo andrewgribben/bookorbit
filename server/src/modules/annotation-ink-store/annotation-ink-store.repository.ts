@@ -5,7 +5,7 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
-import { annotations, bookFiles, books } from '../../db/schema';
+import { annotations, books } from '../../db/schema';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -23,7 +23,9 @@ export class AnnotationInkStoreRepository {
   private readonly locationColumns = {
     bookId: books.id,
     folderPath: books.folderPath,
-    loose: sql<boolean>`exists (select 1 from ${bookFiles} where ${bookFiles.bookId} = ${books.id} and ${bookFiles.absolutePath} = ${books.folderPath})`,
+    // Qualified by hand: drizzle renders columns of a single-table select unqualified, and inside
+    // the subquery a bare "id" would bind to book_files.id.
+    loose: sql<boolean>`exists (select 1 from book_files bf where bf.book_id = "books"."id" and bf.absolute_path = "books"."folder_path")`,
   };
 
   async findLocations(bookIds: readonly number[]): Promise<BookInkLocation[]> {

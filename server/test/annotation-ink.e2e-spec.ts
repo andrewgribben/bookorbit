@@ -8,14 +8,16 @@
  */
 import { randomUUID } from 'crypto';
 import { chmod, mkdir, readFile, stat, writeFile } from 'fs/promises';
-import { join } from 'path';
+import { dirname, join } from 'path';
 
 import { eq } from 'drizzle-orm';
+
+import { Permission } from '@bookorbit/types';
 
 import * as schema from '../src/db/schema';
 import { AnnotationSyncService } from '../src/modules/annotation/annotation-sync.service';
 
-import { createEpubFixture } from './e2e/reader-state-isolation/reader-state-isolation-fixture-builder';
+import { createEpubFixture, createPdfFixture } from './e2e/reader-state-isolation/reader-state-isolation-fixture-builder';
 import {
   authHeader,
   closeReaderStateIsolationE2EContext,
@@ -314,6 +316,84 @@ describe('Ink annotations (e2e)', { timeout: 120_000 }, () => {
     expect(await exists(join(folder, '.bookorbit-ink', String(owner.userId), `${id}.pkdrawing`))).toBe(true);
     // A loose-book orphan is only found beside a loose book of the same folder, and this library has none.
     expect(await exists(looseOrphan)).toBe(true);
+  });
+
+  it('keeps a loose book ink beside its file through PUT, GET, move, sweep and delete', async () => {
+    // A two-file book first, so book_files ids stop lining up with book ids and a wrongly bound subquery shows.
+    const twoFile = `Two Files ${randomUUID().slice(0, 8)}`;
+    await createEpubFixture(library.folderPath, `${twoFile}/book.epub`, { title: twoFile, uid: `urn:uuid:${randomUUID()}` });
+    await createPdfFixture(library.folderPath, `${twoFile}/book.pdf`, twoFile);
+    await triggerAndWaitForLibraryScan(ctx, library.libraryId);
+    const source = await createLibraryWithFolder(ctx, { name: `ink-loose-${randomUUID()}`, mode: 'book_per_file' });
+    const target = await createLibraryWithFolder(ctx, { name: `ink-loose-target-${randomUUID()}`, mode: 'book_per_file' });
+    for (const lib of [source, target]) await grantLibraryAccess(ctx, owner.userId, lib.libraryId, 'viewer');
+    const movingPath = await createEpubFixture(source.folderPath, 'moving.epub', { title: `Loose ${randomUUID()}`, uid: `urn:uuid:${randomUUID()}` });
+    const stayingPath = await createEpubFixture(source.folderPath, 'staying.epub', {
+      title: `Loose ${randomUUID()}`,
+      uid: `urn:uuid:${randomUUID()}`,
+    });
+    await triggerAndWaitForLibraryScan(ctx, source.libraryId);
+    const moving = await locateBookByAbsolutePath(ctx, movingPath);
+    const staying = await locateBookByAbsolutePath(ctx, stayingPath);
+
+    const id = await newInkAnnotation(moving.bookId);
+    expect((await putInk(moving.bookId, id, [{ name: 'pkdrawing', bytes: Buffer.from('loose') }])).statusCode).toBe(200);
+    const sourceFile = join(source.folderPath, '.bookorbit-ink', `book-${moving.bookId}`, String(owner.userId), `${id}.pkdrawing`);
+    expect(await readFile(sourceFile, 'utf8')).toBe('loose');
+    expect((await getInk(moving.bookId, id)).body).toBe('loose');
+
+    const move = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/books/move',
+      headers: authHeader(ctx.adminToken),
+      payload: {
+        selection: { bookIds: [moving.bookId] },
+        targetLibraryId: target.libraryId,
+        targetFolderId: target.libraryFolderId,
+        collisionPolicy: 'suggested',
+      },
+    });
+    expect(move.body).toContain('"succeeded":1');
+    const [movedRow] = await ctx.db.select({ folderPath: schema.books.folderPath }).from(schema.books).where(eq(schema.books.id, moving.bookId));
+    expect(movedRow.folderPath.startsWith(target.folderPath)).toBe(true);
+    const targetFile = join(dirname(movedRow.folderPath), '.bookorbit-ink', `book-${moving.bookId}`, String(owner.userId), `${id}.pkdrawing`);
+    expect(await readFile(targetFile, 'utf8')).toBe('loose');
+    expect(await exists(join(source.folderPath, '.bookorbit-ink'))).toBe(false);
+    expect((await getInk(moving.bookId, id)).body).toBe('loose');
+
+    const stayingId = await newInkAnnotation(staying.bookId);
+    await putInk(staying.bookId, stayingId, [{ name: 'pkdrawing', bytes: Buffer.from('kept') }]);
+    const stayingDir = join(source.folderPath, '.bookorbit-ink', `book-${staying.bookId}`, String(owner.userId));
+    await writeFile(join(stayingDir, '999999.pkdrawing'), 'orphan');
+    const goneBook = join(source.folderPath, '.bookorbit-ink', 'book-999999', '1');
+    await mkdir(goneBook, { recursive: true });
+    await writeFile(join(goneBook, '5.pkdrawing'), 'orphan');
+    await ctx.app.inject({ method: 'POST', url: '/api/v1/maintenance/missing-resources/sweep', headers: authHeader(ctx.adminToken) });
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const sweep = await ctx.app.inject({ method: 'GET', url: '/api/v1/maintenance/missing-resources/sweep', headers: authHeader(ctx.adminToken) });
+      if ((sweep.json() as { status?: string } | null)?.status === 'completed') break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(await exists(join(stayingDir, '999999.pkdrawing'))).toBe(false);
+    expect(await exists(join(source.folderPath, '.bookorbit-ink', 'book-999999'))).toBe(false);
+    expect(await readFile(join(stayingDir, `${stayingId}.pkdrawing`), 'utf8')).toBe('kept');
+
+    const deleted = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/api/v1/books',
+      headers: authHeader(ctx.adminToken),
+      payload: { bookIds: [moving.bookId, staying.bookId] },
+    });
+    expect(deleted.statusCode).toBe(204);
+    expect(await exists(join(dirname(movedRow.folderPath), '.bookorbit-ink'))).toBe(false);
+    expect(await exists(join(source.folderPath, '.bookorbit-ink'))).toBe(false);
+  });
+
+  it('refuses an ink row to a demo account', async () => {
+    const demo = await createUserAndLogin(ctx, { permissions: [Permission.DemoRestricted] });
+    await grantLibraryAccess(ctx, demo.userId, library.libraryId, 'viewer');
+    const { book } = await seedFolderBook(library);
+    expect((await createInk(book.bookId, demo.accessToken)).statusCode).toBe(403);
   });
 
   it.skipIf(process.getuid?.() === 0)('answers 409 for a read-only library folder and leaves no ink row without ink', async () => {

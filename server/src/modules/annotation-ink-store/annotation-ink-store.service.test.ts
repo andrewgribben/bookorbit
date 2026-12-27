@@ -165,11 +165,12 @@ describe('AnnotationInkStore', () => {
     await utimes(temp, old, old);
     await mkdir(join(root, 'lib', '.bookorbit-ink', 'book-99', '7'), { recursive: true });
     await writeFile(join(root, 'lib', '.bookorbit-ink', 'book-99', '7', '1.pkdrawing'), 'deleted book');
+    await mkdir(join(root, 'lib', 'Folder Book', '.bookorbit-ink', '7', '103.pkdrawing'));
 
     const result = await store.sweepOrphans([1]);
 
     expect(result.removedFiles).toBe(3);
-    expect((await readdir(join(root, 'lib', 'Folder Book', '.bookorbit-ink', '7'))).sort()).toEqual(['100.pkdrawing', '100.svg']);
+    expect((await readdir(join(root, 'lib', 'Folder Book', '.bookorbit-ink', '7'))).sort()).toEqual(['100.pkdrawing', '100.svg', '103.pkdrawing']);
     expect(await exists(join(root, 'lib', '.bookorbit-ink'))).toBe(false);
   });
 

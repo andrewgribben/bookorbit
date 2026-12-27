@@ -13,7 +13,7 @@ import { AnnotationResponseDto } from './dto/annotation-response.dto';
 import type { CreateAnnotationDto } from './dto/create-annotation.dto';
 import type { UpdateAnnotationDto } from './dto/update-annotation.dto';
 import type { AnnotationQueryDto } from './dto/annotation-query.dto';
-import { EMPTY_CONTENT_FILTER_RULES } from '@bookorbit/types';
+import { EMPTY_CONTENT_FILTER_RULES, Permission } from '@bookorbit/types';
 
 function makeUser(overrides?: Partial<RequestUser>): RequestUser {
   return {
@@ -631,6 +631,19 @@ describe('AnnotationService', () => {
       await expect(service.createAnnotation(5, makeUser(), { cfi: 'epubcfi(/6/4!/4/2/1:0)', text: '', style: 'ink' })).rejects.toThrow(
         ConflictException,
       );
+      expect(annotationRepo.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses an ink row to a demo account, which could never upload its drawing', async () => {
+      const { service, annotationRepo } = await makeService();
+
+      await expect(
+        service.createAnnotation(5, makeUser({ permissions: [Permission.DemoRestricted] }), {
+          cfi: 'epubcfi(/6/4!/4/2/1:0)',
+          text: '',
+          style: 'ink',
+        }),
+      ).rejects.toThrow(ForbiddenException);
       expect(annotationRepo.create).not.toHaveBeenCalled();
     });
 
