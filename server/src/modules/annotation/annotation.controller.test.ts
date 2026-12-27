@@ -48,7 +48,7 @@ describe('AnnotationController', () => {
 
     const result = await controller.getAnnotations(15, user, query);
 
-    expect(annotationService.getAnnotations).toHaveBeenCalledWith(15, user, undefined);
+    expect(annotationService.getAnnotations).toHaveBeenCalledWith(15, user, undefined, false);
     expect(annotationService.getAnnotationsPaginated).not.toHaveBeenCalled();
     expect(result).toEqual(expected);
   });
@@ -60,7 +60,7 @@ describe('AnnotationController', () => {
 
     await controller.getAnnotations(15, user, { readerFileId: 1074 });
 
-    expect(annotationService.getAnnotations).toHaveBeenCalledWith(15, user, 1074);
+    expect(annotationService.getAnnotations).toHaveBeenCalledWith(15, user, 1074, false);
   });
 
   it('delegates getAnnotationsPaginated when page param is present', async () => {

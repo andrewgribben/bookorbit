@@ -615,7 +615,7 @@ export const annotations = pgTable(
     index('annotations_user_book_created_active_idx')
       .on(t.userId, t.bookId, sql`coalesce(${t.sourceCreatedAt}, ${t.createdAt}) desc`, t.id.desc())
       .where(sql`${t.deletedAt} is null`),
-    check('annotations_style_chk', sql`${t.style} in ('highlight', 'underline', 'strikethrough', 'squiggly', 'invert')`),
+    check('annotations_style_chk', sql`${t.style} in ('highlight', 'underline', 'strikethrough', 'squiggly', 'invert', 'ink')`),
     check('annotations_origin_chk', sql`${t.origin} in ('web', 'koreader', 'kobo')`),
   ],
 );

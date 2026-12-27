@@ -11,6 +11,7 @@ import { pathsReferToSameEntry } from '../../common/utils/path-identity.utils';
 import { resolveSingleFileBookPath } from '../../common/utils/book-path.utils';
 import { AppSettingsService } from '../app-settings/app-settings.service';
 import type { BookCoverSlotRow } from '../book-cover-store/book-cover-store.repository';
+import { AnnotationInkStore } from '../annotation-ink-store/annotation-ink-store.service';
 import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
 import { CoverSlotReconciler } from '../metadata/cover-slot-reconciler.service';
 import { NotificationService } from '../notification/notification.service';
@@ -44,6 +45,7 @@ export class FileRenameService implements OnModuleDestroy {
     private readonly selfWriteRegistry: SelfWriteRegistry,
     private readonly coverStore: BookCoverStore,
     @Optional() private readonly coverReconciler?: CoverSlotReconciler,
+    @Optional() private readonly inkStore?: AnnotationInkStore,
   ) {
     this.debounceMs = resolvePositiveInteger(this.config.get('fileWrite.debounceMs'), DEFAULT_RENAME_DEBOUNCE_MS);
   }
@@ -245,6 +247,7 @@ export class FileRenameService implements OnModuleDestroy {
       }
     }
 
+    const inkRootBefore = (await this.inkStore?.rootFor(bookId)) ?? null;
     const suppressPaths = this.buildSuppressedRenamePaths(allFiles, fileTargets, currentFolderPath, newFolderPath, data.libraryFolderPath);
     this.selfWriteRegistry.begin(suppressPaths);
     try {
@@ -278,6 +281,7 @@ export class FileRenameService implements OnModuleDestroy {
     } finally {
       this.selfWriteRegistry.end(suppressPaths);
     }
+    await this.carryInk(bookId, mergeTargetBookId !== null, inkRootBefore, currentFolderPath);
 
     this.logger.log(
       `[${FILE_RENAME_EVENT}] [end] bookId=${bookId} userId=${userId} durationMs=${Date.now() - startedAt} status=success oldPath="${sanitizeLogValue(currentAbsolutePath)}" newPath="${sanitizeLogValue(newAbsolutePath)}" - file rename completed`,
@@ -702,6 +706,18 @@ export class FileRenameService implements OnModuleDestroy {
 
     const sanitizedSourcePath = join(libraryFolderPath, ...relativeSourcePath.split(sep).map((segment) => sanitizePathSegment(segment)));
     return sanitizedSourcePath === sourcePath ? null : sanitizedSourcePath;
+  }
+
+  /**
+   * The hidden ink folder is not a book file, so the rename left it behind. A merged-away book's
+   * annotations are gone with it, so its ink goes too. The old folder is retried once the ink is out.
+   */
+  private async carryInk(bookId: number, merged: boolean, inkRootBefore: string | null, oldFolderPath: string): Promise<void> {
+    if (!this.inkStore || !inkRootBefore) return;
+    if (merged) await this.inkStore.removeRoots([inkRootBefore]);
+    else await this.inkStore.relocate(bookId, inkRootBefore, await this.inkStore.rootFor(bookId));
+    await this.tryRemoveEmptyDir(oldFolderPath);
+    await this.tryRemoveEmptyDir(dirname(oldFolderPath));
   }
 
   private async tryRemoveEmptyDir(dirPath: string): Promise<void> {

@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { dirname, relative } from 'path';
 
 import { SelfWriteRegistry } from '../../common/services/self-write-registry.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
+import { AnnotationInkStore } from '../annotation-ink-store/annotation-ink-store.service';
 import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
 import { FileLockService, bookOperationLockKey } from '../file-write/file-lock.service';
 import type { BookMovePlan, PlannedFileMove } from './book-move-planner.service';
@@ -55,6 +56,7 @@ export class BookMoveExecutorService {
     private readonly lockService: FileLockService,
     private readonly selfWriteRegistry: SelfWriteRegistry,
     private readonly coverStore: BookCoverStore,
+    @Optional() private readonly inkStore?: AnnotationInkStore,
   ) {}
 
   async execute(input: ExecuteMoveInput): Promise<ExecuteMoveResult> {
@@ -79,6 +81,7 @@ export class BookMoveExecutorService {
     let crossDevice = false;
 
     try {
+      const inkRootBefore = (await this.inkStore?.rootFor(plan.bookId)) ?? null;
       for (const file of plan.files) {
         if (!(await pathExists(file.from))) {
           await this.rollback(completed, plan.bookId);
@@ -124,6 +127,8 @@ export class BookMoveExecutorService {
         return { status: 'skipped', reason: 'book no longer exists' };
       }
 
+      // Before the source cleanup, which cannot remove a folder the hidden ink folder still sits in.
+      await this.inkStore?.relocate(plan.bookId, inkRootBefore, (await this.inkStore.rootFor(plan.bookId)) ?? null);
       await this.cleanupSourceDirectories(plan);
 
       this.logger.log(

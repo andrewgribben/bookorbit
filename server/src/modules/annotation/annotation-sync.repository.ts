@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, exists, getTableColumns, gt, inArray, isNotNull, isNull, lt, notExists, or, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, getTableColumns, gt, inArray, isNotNull, isNull, lt, ne, notExists, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
@@ -16,7 +16,7 @@ import {
   NewAnnotationPosition,
   NewAnnotationSyncState,
 } from '../../db/schema';
-import type { AnnotationPositionFormat, AnnotationSyncSource } from './annotation.constants';
+import { INK_ANNOTATION_STYLE, type AnnotationPositionFormat, type AnnotationSyncSource } from './annotation.constants';
 
 type Db = NodePgDatabase<typeof schema>;
 export type DbTx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -319,7 +319,7 @@ export class AnnotationSyncRepository {
         )
         or exists (
           select 1 from ${annotations} a
-          where a.user_id = ${userId} and a.book_id = p.book_id and a.deleted_at is null
+          where a.user_id = ${userId} and a.book_id = p.book_id and a.deleted_at is null and a.style <> ${INK_ANNOTATION_STYLE}
             and not exists (
               select 1 from ${annotationSyncState} s
               where s.annotation_id = a.id and s.source = ${source} and s.device_id = p.device_id
@@ -355,6 +355,8 @@ export class AnnotationSyncRepository {
           eq(annotations.userId, userId),
           eq(annotations.bookId, bookId),
           isNull(annotations.deletedAt),
+          // No device can show a drawing, so ink never gets a sync state and never reaches edits or deletes either.
+          ne(annotations.style, INK_ANNOTATION_STYLE),
           notExists(
             this.db
               .select({ one: sql`1` })
@@ -561,7 +563,14 @@ export class AnnotationSyncRepository {
     return ex
       .select()
       .from(annotations)
-      .where(and(eq(annotations.userId, userId), eq(annotations.bookId, bookId), isNull(annotations.deletedAt)))
+      .where(
+        and(
+          eq(annotations.userId, userId),
+          eq(annotations.bookId, bookId),
+          isNull(annotations.deletedAt),
+          ne(annotations.style, INK_ANNOTATION_STYLE),
+        ),
+      )
       .orderBy(asc(annotations.id));
   }
 

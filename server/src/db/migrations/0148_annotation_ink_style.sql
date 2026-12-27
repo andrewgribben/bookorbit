@@ -1,0 +1,2 @@
+ALTER TABLE "annotations" DROP CONSTRAINT "annotations_style_chk";--> statement-breakpoint
+ALTER TABLE "annotations" ADD CONSTRAINT "annotations_style_chk" CHECK ("annotations"."style" in ('highlight', 'underline', 'strikethrough', 'squiggly', 'invert', 'ink'));

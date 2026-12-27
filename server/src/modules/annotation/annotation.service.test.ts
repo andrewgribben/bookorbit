@@ -1,8 +1,9 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
 import type { RequestUser } from '../../common/types/request-user';
 import { AchievementEventsService } from '../achievement/achievement-events.service';
+import { AnnotationInkStore } from '../annotation-ink-store/annotation-ink-store.service';
 import { BookService } from '../book/book.service';
 import { DEFAULT_ANNOTATION_COLOR, DEFAULT_ANNOTATION_STYLE } from './annotation.constants';
 import { AnnotationConversionService } from './annotation-conversion.service';
@@ -71,6 +72,11 @@ async function makeService() {
     createPdf: vi.fn(),
     update: vi.fn(),
     softDelete: vi.fn(),
+    findById: vi.fn(),
+  };
+  const inkStore = {
+    assertWritable: vi.fn().mockResolvedValue(undefined),
+    remove: vi.fn().mockResolvedValue(undefined),
   };
   const bookService = {
     verifyBookAccess: vi.fn().mockResolvedValue(undefined),
@@ -90,11 +96,13 @@ async function makeService() {
       { provide: BookService, useValue: bookService },
       { provide: AchievementEventsService, useValue: achievementEvents },
       { provide: AnnotationConversionService, useValue: conversionService },
+      { provide: AnnotationInkStore, useValue: inkStore },
     ],
   }).compile();
   const service = module.get(AnnotationService);
   return {
     service,
+    inkStore,
     annotationRepo,
     bookService,
     conversionService,
@@ -119,7 +127,7 @@ describe('AnnotationService', () => {
 
       const result = await service.getAnnotations(5, user);
 
-      expect(annotationRepo.findByBookId).toHaveBeenCalledWith(5, 1);
+      expect(annotationRepo.findByBookId).toHaveBeenCalledWith(5, 1, false);
       expect(result).toHaveLength(1);
       expect(result[0]).toBeInstanceOf(AnnotationResponseDto);
       expect(result[0].id).toBe(10);
@@ -602,6 +610,65 @@ describe('AnnotationService', () => {
         color: '#38BDF8',
         style: 'underline',
       });
+    });
+  });
+
+  describe('ink annotations', () => {
+    it('checks the library folder is writable and stores no text before creating an ink row', async () => {
+      const { service, annotationRepo, inkStore } = await makeService();
+      annotationRepo.create.mockResolvedValue(makeAnnotationRow({ style: 'ink', text: '' }));
+
+      await service.createAnnotation(5, makeUser(), { cfi: 'epubcfi(/6/4!/4/2/1:0)', text: 'ignored', style: 'ink' });
+
+      expect(inkStore.assertWritable).toHaveBeenCalledWith(5);
+      expect(annotationRepo.create).toHaveBeenCalledWith(expect.objectContaining({ style: 'ink', text: '' }));
+    });
+
+    it('creates no row when the library folder is read-only', async () => {
+      const { service, annotationRepo, inkStore } = await makeService();
+      inkStore.assertWritable.mockRejectedValue(new ConflictException({ message: 'read-only', errorCode: 'INK_STORAGE_UNWRITABLE' }));
+
+      await expect(service.createAnnotation(5, makeUser(), { cfi: 'epubcfi(/6/4!/4/2/1:0)', text: '', style: 'ink' })).rejects.toThrow(
+        ConflictException,
+      );
+      expect(annotationRepo.create).not.toHaveBeenCalled();
+    });
+
+    it('does not touch the ink folder for an ordinary highlight', async () => {
+      const { service, annotationRepo, inkStore } = await makeService();
+      annotationRepo.create.mockResolvedValue(makeAnnotationRow());
+
+      await service.createAnnotation(5, makeUser(), { cfi: 'epubcfi(/6/4!/4/2/1:0)', text: 'words' });
+
+      expect(inkStore.assertWritable).not.toHaveBeenCalled();
+    });
+
+    it('refuses to restyle an ink annotation', async () => {
+      const { service, annotationRepo } = await makeService();
+      annotationRepo.findById.mockResolvedValue(makeAnnotationRow({ style: 'ink' }));
+
+      await expect(service.updateAnnotation(5, 10, makeUser(), { style: 'highlight' })).rejects.toThrow(BadRequestException);
+      expect(annotationRepo.update).not.toHaveBeenCalled();
+    });
+
+    it('removes the ink files when the annotation is deleted', async () => {
+      const { service, annotationRepo, inkStore } = await makeService();
+      annotationRepo.softDelete.mockResolvedValue(true);
+
+      await service.deleteAnnotation(5, 10, makeUser());
+
+      expect(inkStore.remove).toHaveBeenCalledWith(5, 1, 10);
+    });
+
+    it('leaves ink rows out of the reader list unless asked', async () => {
+      const { service, annotationRepo } = await makeService();
+      annotationRepo.findByBookId.mockResolvedValue([]);
+
+      await service.getAnnotations(5, makeUser());
+      await service.getAnnotations(5, makeUser(), undefined, true);
+
+      expect(annotationRepo.findByBookId).toHaveBeenNthCalledWith(1, 5, 1, false);
+      expect(annotationRepo.findByBookId).toHaveBeenNthCalledWith(2, 5, 1, true);
     });
   });
 

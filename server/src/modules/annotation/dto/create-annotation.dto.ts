@@ -19,7 +19,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
-import { ANNOTATION_STYLES } from '../annotation.constants';
+import { CREATE_ANNOTATION_STYLES, INK_ANNOTATION_STYLE } from '../annotation.constants';
 
 export class CreateAnnotationRectDto {
   @IsNumber()
@@ -80,6 +80,17 @@ class PdfRequiresBookFileConstraint implements ValidatorConstraintInterface {
   }
 }
 
+@ValidatorConstraint({ name: 'textRequiredUnlessInk', async: false })
+class TextRequiredUnlessInkConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown, args: ValidationArguments): boolean {
+    return (args.object as CreateAnnotationDto).style === INK_ANNOTATION_STYLE || (typeof value === 'string' && value.length > 0);
+  }
+
+  defaultMessage(): string {
+    return 'text should not be empty';
+  }
+}
+
 export class CreateAnnotationDto {
   @IsOptional()
   @IsString()
@@ -102,8 +113,8 @@ export class CreateAnnotationDto {
   // when cfi/pdf are absent (an @IsOptional property short-circuits its own validators).
   @Validate(ExactlyOneLocationConstraint)
   @Validate(PdfRequiresBookFileConstraint)
+  @Validate(TextRequiredUnlessInkConstraint)
   @IsString()
-  @IsNotEmpty()
   text!: string;
 
   @IsOptional()
@@ -112,7 +123,7 @@ export class CreateAnnotationDto {
   color?: string;
 
   @IsOptional()
-  @IsIn(ANNOTATION_STYLES)
+  @IsIn(CREATE_ANNOTATION_STYLES)
   style?: string;
 
   @IsOptional()
