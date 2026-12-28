@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 
 import type { RequestUser } from '../../common/types/request-user';
 import { BookmarkService } from './bookmark.service';
@@ -59,8 +59,9 @@ function makeService() {
     verifyFileAccess: vi.fn().mockResolvedValue({ bookId: 5, format: 'epub' }),
   };
   const positionConverter = { cfiPointToXpointer: vi.fn(), xpointerPointToCfi: vi.fn() };
-  const service = new BookmarkService(bookmarkRepo as never, bookService as never, positionConverter as never);
-  return { service, bookmarkRepo, bookService, positionConverter };
+  const cbzService = { getPageCount: vi.fn().mockResolvedValue(20) };
+  const service = new BookmarkService(bookmarkRepo as never, bookService as never, positionConverter as never, cbzService as never);
+  return { service, bookmarkRepo, bookService, positionConverter, cbzService };
 }
 
 describe('BookmarkService', () => {
@@ -359,12 +360,55 @@ describe('BookmarkService', () => {
       await expect(service.createBookmark(5, makeUser(), pageDto)).rejects.toThrow(ConflictException);
     });
 
-    it('rejects a file that is not a PDF', async () => {
+    it('rejects a file that is neither a PDF nor a comic', async () => {
       const { service, bookmarkRepo, bookService } = makePdfService();
       bookService.verifyFileAccess.mockResolvedValue({ bookId: 5, format: 'epub' });
 
-      await expect(service.createBookmark(5, makeUser(), pageDto)).rejects.toThrow(new BadRequestException('Page bookmarks require a PDF book file'));
+      await expect(service.createBookmark(5, makeUser(), pageDto)).rejects.toThrow(
+        new BadRequestException('Page bookmarks require a PDF or comic book file'),
+      );
       expect(bookmarkRepo.createPage).not.toHaveBeenCalled();
+    });
+
+    it('does not read a page count for a PDF', async () => {
+      const { service, cbzService } = makePdfService();
+
+      await service.createBookmark(5, makeUser(), { ...pageDto, page: 9999 });
+
+      expect(cbzService.getPageCount).not.toHaveBeenCalled();
+    });
+
+    it.each(['cbz', 'cbr', 'cb7', 'CBZ'])('accepts a page of a %s comic within its page count', async (format) => {
+      const { service, bookmarkRepo, bookService, cbzService } = makePdfService();
+      bookService.verifyFileAccess.mockResolvedValue({ bookId: 5, format });
+      const user = makeUser();
+
+      const result = await service.createBookmark(5, user, { ...pageDto, page: 19 });
+
+      expect(cbzService.getPageCount).toHaveBeenCalledWith(31, user);
+      expect(bookmarkRepo.createPage).toHaveBeenCalledWith(1, 5, { bookFileId: 31, pageIndex: 19, title: 'Page 5' });
+      expect(result.id).toBe(21);
+    });
+
+    it('rejects a comic page past the end of the file', async () => {
+      const { service, bookmarkRepo, bookService } = makePdfService();
+      bookService.verifyFileAccess.mockResolvedValue({ bookId: 5, format: 'cbz' });
+
+      await expect(service.createBookmark(5, makeUser(), { ...pageDto, page: 20 })).rejects.toThrow(
+        new BadRequestException("page must be less than the file's 20 pages"),
+      );
+      expect(bookmarkRepo.createPage).not.toHaveBeenCalled();
+    });
+
+    it('takes a comic page unbounded when the archive cannot be read', async () => {
+      const { service, bookmarkRepo, bookService, cbzService } = makePdfService();
+      bookService.verifyFileAccess.mockResolvedValue({ bookId: 5, format: 'cbr' });
+      cbzService.getPageCount.mockRejectedValue(new NotFoundException('File 31 not found on disk'));
+      vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      await service.createBookmark(5, makeUser(), { ...pageDto, page: 500 });
+
+      expect(bookmarkRepo.createPage).toHaveBeenCalledWith(1, 5, { bookFileId: 31, pageIndex: 500, title: 'Page 5' });
     });
 
     it('rejects a file with no format', async () => {

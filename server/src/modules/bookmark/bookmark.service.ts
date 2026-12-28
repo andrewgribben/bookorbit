@@ -1,8 +1,10 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 
 import type { RequestUser } from '../../common/types/request-user';
 import type { NewBookmark } from '../../db/schema';
+import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { BookService } from '../book/book.service';
+import { CbzService } from '../reader/cbz/cbz.service';
 import { PositionConverterService } from '../position-converter/position-converter.service';
 import { BookmarkRepository } from './bookmark.repository';
 import { BookmarkResponseDto } from './dto/bookmark-response.dto';
@@ -10,13 +12,17 @@ import { CreateBookmarkDto } from './dto/create-bookmark.dto';
 import { UpdateBookmarkDto } from './dto/update-bookmark.dto';
 
 const BOOKMARK_CONFLICT_MESSAGE = 'Bookmark already exists';
+const COMIC_FORMATS = new Set(['cbz', 'cbr', 'cb7']);
 
 @Injectable()
 export class BookmarkService {
+  private readonly logger = new Logger(BookmarkService.name);
+
   constructor(
     private readonly bookmarkRepo: BookmarkRepository,
     private readonly bookService: BookService,
     private readonly positionConverter: PositionConverterService,
+    private readonly cbzService: CbzService,
   ) {}
 
   async getBookmarks(bookId: number, user: RequestUser, readerFileId?: number): Promise<BookmarkResponseDto[]> {
@@ -125,7 +131,12 @@ export class BookmarkService {
     file: { format: string | null } | null,
   ): Promise<BookmarkResponseDto> {
     if (dto.bookFileId == null || file == null) throw new BadRequestException('bookFileId is required for page bookmarks');
-    if ((file.format?.toLowerCase() ?? '') !== 'pdf') throw new BadRequestException('Page bookmarks require a PDF book file');
+    const format = file.format?.toLowerCase() ?? '';
+    if (format !== 'pdf' && !COMIC_FORMATS.has(format)) throw new BadRequestException('Page bookmarks require a PDF or comic book file');
+    if (COMIC_FORMATS.has(format)) {
+      const pageCount = await this.comicPageCount(dto.bookFileId, user);
+      if (pageCount != null && pageIndex >= pageCount) throw new BadRequestException(`page must be less than the file's ${pageCount} pages`);
+    }
     const location = { bookFileId: dto.bookFileId, pageIndex };
 
     const existing = await this.bookmarkRepo.findLivePage(user.id, bookId, location);
@@ -138,6 +149,20 @@ export class BookmarkService {
     const concurrent = await this.bookmarkRepo.findLivePage(user.id, bookId, location);
     if (concurrent) return BookmarkResponseDto.from(concurrent);
     throw new ConflictException(BOOKMARK_CONFLICT_MESSAGE);
+  }
+
+  /** Null when the archive cannot be read now; the bookmark is still taken on the DTO's bounds alone. */
+  private async comicPageCount(bookFileId: number, user: RequestUser): Promise<number | null> {
+    const startedAt = Date.now();
+    try {
+      return await this.cbzService.getPageCount(bookFileId, user);
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      this.logger.warn(
+        `[bookmark.comic_page_count] [fail] bookFileId=${bookFileId} userId=${user.id} durationMs=${Date.now() - startedAt} errorClass=${error.constructor.name} error="${sanitizeLogValue(error.message)}" - comic page count unavailable, page left unbounded`,
+      );
+      return null;
+    }
   }
 
   private buildCreateData(dto: CreateBookmarkDto): Pick<NewBookmark, 'cfi' | 'title' | 'positionSeconds' | 'bookFileId'> {

@@ -54,6 +54,8 @@ export const SERVER_FEATURES = [
    * accepts `kind=page`, and bookmark responses carry `bookFileId` and `pageIndex`.
    */
   "pdf-page-bookmarks",
+  /** As `pdf-page-bookmarks`, for a CBZ, CBR or CB7 comic file. */
+  "comic-page-bookmarks",
 ] as const;
 
 export type ServerFeature = (typeof SERVER_FEATURES)[number];

@@ -51,7 +51,7 @@ export class CreateBookmarkDto {
   @MaxLength(2000)
   cfi?: string;
 
-  /** Zero-based page index of a PDF; needs `bookFileId`. */
+  /** Zero-based page index of a PDF or comic file; needs `bookFileId`. */
   @IsOptional()
   @IsInt()
   @Min(0)
