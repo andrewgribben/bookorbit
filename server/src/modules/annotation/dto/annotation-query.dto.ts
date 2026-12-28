@@ -72,4 +72,10 @@ export class AnnotationQueryDto {
   @Transform(({ value }) => value === 'true' || value === true)
   @IsBoolean()
   needsReview?: boolean;
+
+  /** Ink annotations are left out unless a client that can draw them asks for them. */
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' || value === true)
+  @IsBoolean()
+  includeInk?: boolean;
 }

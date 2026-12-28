@@ -1,7 +1,7 @@
 {
-  "totalRoutes": 784,
+  "totalRoutes": 787,
   "byPermission": {
-    "(none)": 360,
+    "(none)": 363,
     "Permission.ManageMetadataConfig": 47,
     "Permission.EmailSend": 34,
     "Permission.LibraryEditMetadata": 55,

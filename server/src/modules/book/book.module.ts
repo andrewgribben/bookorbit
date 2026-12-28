@@ -7,6 +7,7 @@ import { EmbeddingModule } from '../embedding/embedding.module';
 import { FileWriteModule } from '../file-write/file-write.module';
 import { LibraryModule } from '../library/library.module';
 import { BookMetadataLockModule } from '../book-metadata-lock/book-metadata-lock.module';
+import { AnnotationInkStoreModule } from '../annotation-ink-store/annotation-ink-store.module';
 import { BookCoverStoreModule } from '../book-cover-store/book-cover-store.module';
 import { CustomMetadataModule } from '../custom-metadata/custom-metadata.module';
 import { MetadataModule } from '../metadata/metadata.module';
@@ -41,6 +42,7 @@ import { ReadingProgressService } from './reading-progress.service';
     AudiobookChaptersModule,
     BookMetadataLockModule,
     BookCoverStoreModule,
+    AnnotationInkStoreModule,
     CustomMetadataModule,
     MetadataModule,
     EmbeddingModule,

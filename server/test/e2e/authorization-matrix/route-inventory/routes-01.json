@@ -48,6 +48,42 @@
     "useGuards": []
   },
   {
+    "file": "server/src/modules/annotation/annotation-ink.controller.ts",
+    "className": "AnnotationInkController",
+    "methodName": "putInk",
+    "httpMethod": "PUT",
+    "path": "/books/:bookId/annotations/:annotationId/ink",
+    "permissions": [],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": []
+  },
+  {
+    "file": "server/src/modules/annotation/annotation-ink.controller.ts",
+    "className": "AnnotationInkController",
+    "methodName": "getInk",
+    "httpMethod": "GET",
+    "path": "/books/:bookId/annotations/:annotationId/ink",
+    "permissions": [],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": []
+  },
+  {
+    "file": "server/src/modules/annotation/annotation-ink.controller.ts",
+    "className": "AnnotationInkController",
+    "methodName": "deleteInk",
+    "httpMethod": "DELETE",
+    "path": "/books/:bookId/annotations/:annotationId/ink",
+    "permissions": [],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": []
+  },
+  {
     "file": "server/src/modules/app-settings/app-settings.controller.ts",
     "className": "AppSettingsController",
     "methodName": "listSettings",

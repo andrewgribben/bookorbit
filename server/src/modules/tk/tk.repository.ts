@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Permission } from '@bookorbit/types';
-import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
@@ -106,6 +106,7 @@ export class TkRepository {
           eq(schema.annotations.userId, userId),
           gt(schema.annotations.id, afterId),
           isNull(schema.annotations.deletedAt),
+          ne(schema.annotations.style, 'ink'),
           sql`(${schema.annotations.text} <> '' or coalesce(${schema.annotations.note}, '') <> '')`,
         ),
       )

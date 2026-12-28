@@ -145,6 +145,7 @@ import { inspectEpubMediaOverlayFields, mediaOverlayCapabilityFromFields } from 
 import { computeFileHash } from '../scanner/lib/hash';
 import { compareCfi } from '../position-converter/cfi.utils';
 import { PositionConverterService } from '../position-converter/position-converter.service';
+import { AnnotationInkStore } from '../annotation-ink-store/annotation-ink-store.service';
 
 type SeriesCollapseQueryOptions = {
   seriesSelectionFilter: GroupRule | undefined;
@@ -350,6 +351,7 @@ export class BookService {
     @Optional() private readonly audiobookChapters?: AudiobookChaptersService,
     @Optional() private readonly providerIdStore?: ProviderIdStore,
     @Optional() private readonly providerRegistry?: ProviderRegistry,
+    @Optional() private readonly inkStore?: AnnotationInkStore,
   ) {
     this.appDataPath = this.config.get<string>('storage.appDataPath')!;
   }
@@ -1813,6 +1815,8 @@ export class BookService {
       // A surviving content file would be imported again by the scanner. Keep all records and
       // user state on failure; force:true lets a retry finish after a partially removed batch.
       const paths = [...new Set(files.map((file) => file.absolutePath))];
+      // The ink sits in a hidden folder no book file row points at, so its location is read while the rows still exist.
+      const inkRoots = (await this.inkStore?.rootsFor(deletedBookIds)) ?? [];
       // Defer watcher reconciliation until the records reflect the intentional removal.
       await this.selfWriteRegistry.track(paths, async () => {
         const fileResults = await mapWithConcurrency(paths, BOOK_DELETION_CONCURRENCY, (path) => removeTarget(path, 'bookFile'));
@@ -1831,6 +1835,7 @@ export class BookService {
         removeTarget(join(this.appDataPath, 'covers', String(bookId)), 'coverDir'),
       );
       const failedDeletes = coverResults.filter((removed) => !removed).length;
+      await this.inkStore?.removeRoots(inkRoots);
       this.logger.log(
         `[${event}] [end] count=${bookIds.length} durationMs=${Date.now() - startedAt} deletedBooks=${rows.length} deletedFiles=${files.length} failedDeletes=${failedDeletes} - delete books completed`,
       );

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { AUDIO_FORMAT_LIST, BOOK_FORMATS, isAudioFormat, isOptInReaderFormat, type NotebookEntryKind } from '@bookorbit/types';
@@ -222,7 +222,9 @@ export class NotebookRepository {
     return this.db
       .select({ bookId: annotations.bookId, color: annotations.color, count: total })
       .from(annotations)
-      .where(and(eq(annotations.userId, userId), isNull(annotations.deletedAt), inArray(annotations.bookId, [...bookIds])))
+      .where(
+        and(eq(annotations.userId, userId), isNull(annotations.deletedAt), ne(annotations.style, 'ink'), inArray(annotations.bookId, [...bookIds])),
+      )
       .groupBy(annotations.bookId, annotations.color)
       .orderBy(asc(annotations.bookId), desc(total), asc(annotations.color));
   }

@@ -73,7 +73,8 @@ export const NOTEBOOK_SOURCES: Record<NotebookEntryKind, NotebookKindSource> = {
     ownText: [annotations.text, annotations.note],
     note: annotations.note,
     origin: annotations.origin,
-    always: [],
+    // Ink is a drawing with no text, shown only by clients that can render it.
+    always: [sql`${annotations.style} <> 'ink'`],
   },
   journal: {
     kind: 'journal',

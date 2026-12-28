@@ -1037,6 +1037,13 @@
       "when": 1794940247903,
       "tag": "0147_tk_sync_per_kind_toggles",
       "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1798413064255,
+      "tag": "0148_annotation_ink_style",
+      "breakpoints": true
     }
   ]
 }

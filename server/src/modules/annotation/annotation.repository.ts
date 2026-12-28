@@ -14,6 +14,7 @@ import {
   lte,
   inArray,
   max,
+  ne,
   notExists,
   or,
   sql,
@@ -23,6 +24,7 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { ContentFilterRules } from '@bookorbit/types';
 
 import { DB } from '../../db';
+import { INK_ANNOTATION_STYLE } from './annotation.constants';
 import type { DbTx } from './annotation-sync.repository';
 import { foldActivityRows, foldChapterRows } from './annotation-stats.utils';
 import { accentInsensitiveIlike } from '../../common/utils/accent-insensitive-search.utils';
@@ -114,7 +116,11 @@ export interface AnnotationFilters {
   hasNote?: boolean;
   /** Only annotations whose canonical position is not `exact`. */
   needsReview?: boolean;
+  /** Ink rows are left out unless a client that can draw them asks. */
+  includeInk?: boolean;
 }
+
+const notInk = (): SQL => ne(annotations.style, INK_ANNOTATION_STYLE);
 
 export interface AnnotationSort {
   by: 'position' | 'createdAt';
@@ -208,9 +214,9 @@ export class AnnotationRepository {
       .leftJoin(books, eq(books.id, annotations.bookId));
   }
 
-  async findByBookId(bookId: number, userId: number): Promise<AnnotationWithCfi[]> {
+  async findByBookId(bookId: number, userId: number, includeInk = false): Promise<AnnotationWithCfi[]> {
     return this.selectWithCfi()
-      .where(and(...this.baseConditions(bookId, userId)))
+      .where(and(...this.baseConditions(bookId, userId), includeInk ? undefined : notInk()))
       .orderBy(asc(highlightedAt()));
   }
 
@@ -335,7 +341,7 @@ export class AnnotationRepository {
     const rows = await this.db
       .selectDistinct({ chapterTitle: annotations.chapterTitle })
       .from(annotations)
-      .where(and(...this.baseConditions(bookId, userId), isNotNull(annotations.chapterTitle)))
+      .where(and(...this.baseConditions(bookId, userId), isNotNull(annotations.chapterTitle), notInk()))
       .orderBy(asc(annotations.chapterTitle));
 
     return rows.map((r) => r.chapterTitle).filter((t): t is string => t != null);
@@ -770,7 +776,7 @@ export class AnnotationRepository {
     const result = await this.db
       .update(annotations)
       .set({ ...patch, version: sql`${annotations.version} + 1`, contentUpdatedAt: sql`now()`, updatedAt: sql`now()` })
-      .where(and(inArray(annotations.id, ids), eq(annotations.userId, userId), isNull(annotations.deletedAt), ...this.hubAccessSql(access)))
+      .where(and(inArray(annotations.id, ids), eq(annotations.userId, userId), isNull(annotations.deletedAt), notInk(), ...this.hubAccessSql(access)))
       .returning({ id: annotations.id });
     return result.length;
   }
@@ -787,7 +793,7 @@ export class AnnotationRepository {
   }
 
   private buildHubConditions(userId: number, filters: HubFilters): SQL[] {
-    const conditions: SQL[] = [eq(annotations.userId, userId), ...this.hubAccessSql(filters.access)];
+    const conditions: SQL[] = [eq(annotations.userId, userId), notInk(), ...this.hubAccessSql(filters.access)];
     conditions.push(filters.status === 'trashed' ? isNotNull(annotations.deletedAt) : isNull(annotations.deletedAt));
     if (filters.bookId !== undefined) conditions.push(eq(annotations.bookId, filters.bookId));
     if (filters.colors && filters.colors.length > 0) conditions.push(inArray(annotations.color, filters.colors));
@@ -825,6 +831,7 @@ export class AnnotationRepository {
 
   private buildConditions(bookId: number, userId: number, filters: AnnotationFilters): SQL[] {
     const conditions = this.baseConditions(bookId, userId);
+    if (!filters.includeInk) conditions.push(notInk());
 
     if (filters.bookFileId !== undefined) {
       conditions.push(

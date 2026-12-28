@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, Optional } from '@nestjs/common';
 import { COVER_MEDIA } from '@bookorbit/types';
 import { ConfigService } from '@nestjs/config';
 import { rm } from 'fs/promises';
@@ -17,6 +17,7 @@ import type {
 
 import type { RequestUser } from '../../common/types/request-user';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
+import { AnnotationInkStore } from '../annotation-ink-store/annotation-ink-store.service';
 import { BookService } from '../book/book.service';
 import type { BookCoverSlotRow } from '../book-cover-store/book-cover-store.repository';
 import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
@@ -51,6 +52,7 @@ export class MissingResourcesService {
     config: ConfigService,
     private readonly coverStore: BookCoverStore,
     private readonly readingAttemptEvents: ReadingAttemptEventsService,
+    @Optional() private readonly inkStore?: AnnotationInkStore,
   ) {
     this.coversRoot = join(config.get<string>('storage.appDataPath')!, 'covers');
   }
@@ -324,6 +326,8 @@ export class MissingResourcesService {
       }
 
       await this.collectOrphanedCoverDirs(record, diskBookIds);
+      // Ink files with no live row are unreachable through the API, so they go without a review step.
+      await this.inkStore?.sweepOrphans(record.libraryIds);
       this.store.complete(user.id);
       this.logger.log(
         `[${event}] [end] userId=${user.id} processedBooks=${record.processedBooks} brokenCovers=${record.brokenCoverCount} orphanedDirs=${record.orphanedCoverDirCount} truncated=${record.truncated} durationMs=${Date.now() - startedAt} - cover sweep completed`,

@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Permission } from '@bookorbit/types';
 
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 
@@ -11,7 +12,8 @@ import {
   ACHIEVEMENT_EVENT_ANNOTATION_UPDATED,
   ACHIEVEMENT_EVENT_ANNOTATION_DELETED,
 } from '../achievement/achievement-events.service';
-import { DEFAULT_ANNOTATION_COLOR, DEFAULT_ANNOTATION_STYLE } from './annotation.constants';
+import { AnnotationInkStore } from '../annotation-ink-store/annotation-ink-store.service';
+import { DEFAULT_ANNOTATION_COLOR, DEFAULT_ANNOTATION_STYLE, INK_ANNOTATION_STYLE } from './annotation.constants';
 import { normalizeAnnotationNote } from './annotation-note.utils';
 import { AnnotationConversionService } from './annotation-conversion.service';
 import { AnnotationRepository, type AnnotationFilters, type AnnotationSort } from './annotation.repository';
@@ -29,16 +31,17 @@ export class AnnotationService {
     private readonly bookService: BookService,
     private readonly achievementEvents: AchievementEventsService,
     private readonly conversionService: AnnotationConversionService,
+    private readonly inkStore: AnnotationInkStore,
   ) {}
 
-  async getAnnotations(bookId: number, user: RequestUser, readerFileId?: number): Promise<AnnotationResponseDto[]> {
+  async getAnnotations(bookId: number, user: RequestUser, readerFileId?: number, includeInk = false): Promise<AnnotationResponseDto[]> {
     await this.bookService.verifyBookAccess(bookId, user);
     if (readerFileId != null) {
       const file = await this.bookService.verifyFileAccess(readerFileId, user);
       if (file.bookId !== bookId) throw new BadRequestException('The selected file does not belong to this book');
     }
     await this.conversionService.ensureCfiPositionsForBook(user.id, bookId);
-    const rows = await this.annotationRepo.findByBookId(bookId, user.id);
+    const rows = await this.annotationRepo.findByBookId(bookId, user.id, includeInk);
     const readerRows = readerFileId != null ? await this.conversionService.projectReaderPositions(rows, readerFileId) : rows;
     return readerRows.map((row) => AnnotationResponseDto.from(row));
   }
@@ -109,6 +112,11 @@ export class AnnotationService {
       if (file.bookId !== bookId) throw new BadRequestException('The selected file does not belong to this book');
       if (dto.pdf && file.format?.toLowerCase() !== 'pdf') throw new BadRequestException('PDF annotations require a PDF book file');
     }
+    const isInk = dto.style === INK_ANNOTATION_STYLE;
+    // A demo account cannot upload ink, so it must not get a row it can never fill.
+    if (isInk && user.permissions?.includes(Permission.DemoRestricted)) throw new ForbiddenException('Demo-restricted account cannot save ink');
+    // Checked before the row exists, so a read-only library never gets an ink annotation without ink.
+    if (isInk) await this.inkStore.assertWritable(bookId);
     const startedAtMs = Date.now();
     const format = dto.pdf ? 'pdf' : 'cfi';
     this.logger.log(`[annotation.create] [start] bookId=${bookId} userId=${user.id} format=${format} - create annotation started`);
@@ -116,7 +124,8 @@ export class AnnotationService {
       const base = {
         userId: user.id,
         bookId,
-        text: dto.text,
+        // Ink carries no text, which also keeps it out of every text-only export and sync.
+        text: isInk ? '' : dto.text,
         color: dto.color ?? DEFAULT_ANNOTATION_COLOR,
         style: dto.style ?? DEFAULT_ANNOTATION_STYLE,
         note: normalizeAnnotationNote(dto.note),
@@ -148,6 +157,9 @@ export class AnnotationService {
 
   async updateAnnotation(bookId: number, annotationId: number, user: RequestUser, dto: UpdateAnnotationDto): Promise<AnnotationResponseDto> {
     await this.bookService.verifyBookAccess(bookId, user);
+    if (dto.style !== undefined && (await this.annotationRepo.findById(bookId, annotationId, user.id))?.style === INK_ANNOTATION_STYLE) {
+      throw new BadRequestException('An ink annotation cannot be restyled');
+    }
     const content = {
       ...(dto.note !== undefined && { note: normalizeAnnotationNote(dto.note) }),
       ...(dto.color !== undefined && { color: dto.color }),
@@ -173,6 +185,7 @@ export class AnnotationService {
     await this.bookService.verifyBookAccess(bookId, user);
     const deleted = await this.annotationRepo.softDelete(bookId, annotationId, user.id);
     if (!deleted) throw new NotFoundException(this.notFoundMessage(bookId, annotationId));
+    await this.inkStore.remove(bookId, user.id, annotationId);
     this.achievementEvents.emit(ACHIEVEMENT_EVENT_ANNOTATION_DELETED, { userId: user.id, bookId, annotationId });
   }
 
@@ -190,6 +203,7 @@ export class AnnotationService {
       dateTo: query.dateTo ? new Date(query.dateTo) : undefined,
       hasNote: query.hasNote || undefined,
       needsReview: query.needsReview || undefined,
+      includeInk: query.includeInk || undefined,
       bookFileId: query.bookFileId,
     };
   }
