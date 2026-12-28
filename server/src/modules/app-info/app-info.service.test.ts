@@ -108,6 +108,7 @@ describe('AppInfoService', () => {
           'bookmark-edit',
           'author-metadata-match',
           'read-along-filter',
+          'pdf-page-bookmarks',
         ]),
       );
     });
