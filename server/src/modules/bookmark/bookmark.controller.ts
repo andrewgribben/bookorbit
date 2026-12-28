@@ -13,6 +13,7 @@ export class BookmarkController {
 
   @Get()
   getBookmarks(@Param('bookId', ParseIntPipe) bookId: number, @CurrentUser() user: RequestUser, @Query() query: BookmarkQueryDto = {}) {
+    if (query.kind === 'page') return this.bookmarkService.getPageBookmarks(bookId, user, query.readerFileId);
     return query.readerFileId == null
       ? this.bookmarkService.getBookmarks(bookId, user)
       : this.bookmarkService.getBookmarks(bookId, user, query.readerFileId);

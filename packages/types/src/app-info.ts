@@ -49,6 +49,13 @@ export const SERVER_FEATURES = [
    * kind, several files saved in one request, and `editedAt` so the newer of two saves wins.
    */
   "reading-progress",
+  /**
+   * `POST /books/:id/bookmarks` accepts `page` with `bookFileId` for a PDF, `GET /books/:id/bookmarks`
+   * accepts `kind=page`, and bookmark responses carry `bookFileId` and `pageIndex`.
+   */
+  "pdf-page-bookmarks",
+  /** As `pdf-page-bookmarks`, for a CBZ, CBR or CB7 comic file. */
+  "comic-page-bookmarks",
 ] as const;
 
 export type ServerFeature = (typeof SERVER_FEATURES)[number];

@@ -6,7 +6,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { EPUB_READER_DEFAULTS, type AudiobookManifest } from '@bookorbit/types';
 
 import * as schema from '../src/db/schema';
-import { createEpubFixture, writeFixtureFile } from './e2e/reader-state-isolation/reader-state-isolation-fixture-builder';
+import { createEpubFixture, createZipArchiveFixture, writeFixtureFile } from './e2e/reader-state-isolation/reader-state-isolation-fixture-builder';
 import {
   authHeader,
   closeReaderStateIsolationE2EContext,
@@ -231,6 +231,99 @@ describe('Reader state isolation (e2e)', { timeout: 120_000 }, () => {
       });
       expect(userBAnnotationsResponse.statusCode).toBe(200);
       expect(userBAnnotationsResponse.json()).toMatchObject([{ id: annotationB.id, note: 'B Note' }]);
+    });
+
+    it('isolates PDF page bookmarks per user and conceals them from readers without access', async () => {
+      const [pdf] = await ctx.db
+        .insert(schema.bookFiles)
+        .values({
+          bookId: sharedEpub.bookId,
+          libraryFolderId: sharedLibrary.libraryFolderId,
+          absolutePath: join(sharedLibrary.folderPath, `shared-reader-${randomUUID()}.pdf`),
+          relPath: `shared-reader-${randomUUID()}.pdf`,
+          ino: 0n,
+          format: 'pdf',
+          role: 'content',
+          sizeBytes: 10,
+        })
+        .returning({ id: schema.bookFiles.id });
+      try {
+        const url = `/api/v1/books/${sharedEpub.bookId}/bookmarks`;
+        const send = (user: TestUserSession, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, payload?: Record<string, unknown>) =>
+          ctx.app.inject({ method, url: `${url}${path}`, headers: authHeader(user.accessToken), ...(payload ? { payload } : {}) });
+
+        const pageA = await send(userA, 'POST', '', { page: 2, bookFileId: pdf!.id, title: 'A page' });
+        const pageB = await send(userB, 'POST', '', { page: 2, bookFileId: pdf!.id, title: 'B page' });
+        expect(pageA.statusCode).toBe(201);
+        expect(pageB.statusCode).toBe(201);
+        const [idA, idB] = [(pageA.json() as { id: number }).id, (pageB.json() as { id: number }).id];
+        expect(idA).not.toBe(idB);
+
+        expect((await send(userA, 'GET', '?kind=page')).json()).toMatchObject([{ id: idA, title: 'A page', pageIndex: 2 }]);
+        expect((await send(userB, 'GET', '?kind=page')).json()).toMatchObject([{ id: idB, title: 'B page', pageIndex: 2 }]);
+        expect((await send(userA, 'GET', '')).json()).toEqual([]);
+
+        expect((await send(userA, 'PATCH', `/${idB}`, { title: 'Hijack' })).statusCode).toBe(404);
+        expect((await send(userA, 'DELETE', `/${idB}`)).statusCode).toBe(404);
+        expect((await send(userB, 'GET', '?kind=page')).json()).toMatchObject([{ id: idB, title: 'B page' }]);
+
+        expect((await send(outsider, 'GET', '?kind=page')).statusCode).toBe(404);
+        expect((await send(outsider, 'POST', '', { page: 2, bookFileId: pdf!.id, title: 'Outsider' })).statusCode).toBe(404);
+        expect((await send(outsider, 'DELETE', `/${idA}`)).statusCode).toBe(404);
+      } finally {
+        await ctx.db.delete(schema.bookFiles).where(eq(schema.bookFiles.id, pdf!.id));
+      }
+    });
+
+    it('takes page bookmarks on a comic within its pages, refuses other formats, and leaves CFI bookmarks apart', async () => {
+      const cbzRel = `shared-comic-${randomUUID()}.cbz`;
+      const cbzPath = await createZipArchiveFixture(sharedLibrary.folderPath, cbzRel, [
+        { path: '001.png', content: 'page one' },
+        { path: '002.png', content: 'page two' },
+      ]);
+      const [cbz] = await ctx.db
+        .insert(schema.bookFiles)
+        .values({
+          bookId: sharedEpub.bookId,
+          libraryFolderId: sharedLibrary.libraryFolderId,
+          absolutePath: cbzPath,
+          relPath: cbzRel,
+          ino: 0n,
+          format: 'cbz',
+          role: 'content',
+          sizeBytes: 10,
+        })
+        .returning({ id: schema.bookFiles.id });
+      try {
+        const url = `/api/v1/books/${sharedEpub.bookId}/bookmarks`;
+        const send = (method: 'GET' | 'POST' | 'DELETE', path: string, payload?: Record<string, unknown>) =>
+          ctx.app.inject({ method, url: `${url}${path}`, headers: authHeader(userA.accessToken), ...(payload ? { payload } : {}) });
+
+        const cfiMark = await send('POST', '', { cfi: 'epubcfi(/6/2!/4/2/1:7)', bookFileId: sharedEpub.bookFileId, title: 'EPUB mark' });
+        expect(cfiMark.statusCode).toBe(201);
+        const cfiId = (cfiMark.json() as { id: number }).id;
+
+        const comicPage = await send('POST', '', { page: 1, bookFileId: cbz!.id, title: 'Splash' });
+        expect(comicPage.statusCode).toBe(201);
+        expect(comicPage.json()).toMatchObject({ cfi: null, bookFileId: cbz!.id, pageIndex: 1, title: 'Splash' });
+        const comicId = (comicPage.json() as { id: number }).id;
+
+        expect((await send('POST', '', { page: 2, bookFileId: cbz!.id, title: 'Past the end' })).statusCode).toBe(400);
+        expect((await send('POST', '', { page: 0, bookFileId: sharedEpub.bookFileId, title: 'EPUB page' })).statusCode).toBe(400);
+        expect((await send('POST', '', { page: -1, bookFileId: cbz!.id, title: 'Negative' })).statusCode).toBe(400);
+        expect((await send('POST', '', { page: 0, title: 'No file' })).statusCode).toBe(400);
+        expect((await send('POST', '', { page: 0, cfi: 'epubcfi(/6/2!/4)', bookFileId: cbz!.id, title: 'Both' })).statusCode).toBe(400);
+
+        expect((await send('GET', `?kind=page&readerFileId=${cbz!.id}`)).json()).toMatchObject([{ id: comicId, pageIndex: 1 }]);
+        expect((await send('GET', '')).json()).toMatchObject([{ id: cfiId, cfi: 'epubcfi(/6/2!/4/2/1:7)', pageIndex: null }]);
+
+        expect((await send('DELETE', `/${comicId}`)).statusCode).toBe(204);
+        expect((await send('GET', '?kind=page')).json()).toEqual([]);
+        expect((await send('GET', '')).json()).toMatchObject([{ id: cfiId }]);
+        expect((await send('DELETE', `/${cfiId}`)).statusCode).toBe(204);
+      } finally {
+        await ctx.db.delete(schema.bookFiles).where(eq(schema.bookFiles.id, cbz!.id));
+      }
     });
   });
 
