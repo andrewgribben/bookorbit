@@ -43,6 +43,10 @@ const mockLibraryScopeService = {
   getEffectiveLibraryIdsForUserId: vi.fn(),
 };
 
+const mockFeaturesService = {
+  getFeatures: vi.fn(),
+};
+
 function makeService() {
   return new ReadwiseSyncService(
     mockRepo as any,
@@ -52,6 +56,7 @@ function makeService() {
     mockCache as any,
     mockLedgerBackfill as any,
     mockLibraryScopeService as any,
+    mockFeaturesService as any,
     { appUrl: 'https://bookorbit.example/' } as any,
   );
 }
@@ -92,6 +97,7 @@ describe('ReadwiseSyncService', () => {
     mockCache.get.mockResolvedValue(true); // ledger already backfilled by default
     mockCache.set.mockResolvedValue(undefined);
     mockLibraryScopeService.getEffectiveLibraryIdsForUserId.mockResolvedValue([1]);
+    mockFeaturesService.getFeatures.mockResolvedValue({});
   });
 
   describe('flush guards', () => {
@@ -130,6 +136,16 @@ describe('ReadwiseSyncService', () => {
       expect(mockLibraryScopeService.getEffectiveLibraryIdsForUserId).toHaveBeenCalledWith(1, 'readwise', 'highlights');
       expect(mockClient.createHighlights).not.toHaveBeenCalled();
       expect(mockRepo.findPushableHighlights).not.toHaveBeenCalled();
+    });
+
+    it('skips the push entirely when the provider-level highlights feature is off', async () => {
+      mockRepo.findSettings.mockResolvedValue(enabledSettings());
+      mockFeaturesService.getFeatures.mockResolvedValue({ highlights: false });
+      await makeService().flush(1);
+      expect(mockFeaturesService.getFeatures).toHaveBeenCalledWith(1, 'readwise');
+      expect(mockClient.createHighlights).not.toHaveBeenCalled();
+      expect(mockRepo.findPushableHighlights).not.toHaveBeenCalled();
+      expect(mockRepo.findDeletedLinkedHighlights).not.toHaveBeenCalled();
     });
   });
 

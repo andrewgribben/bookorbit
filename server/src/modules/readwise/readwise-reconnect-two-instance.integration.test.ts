@@ -637,6 +637,7 @@ function buildHarness(remote: FakeReadwiseRemote, db: FakeLocalDb) {
     cache,
     ledgerBackfillStub,
     libraryScopeService,
+    featuresService,
     { appUrl: 'http://localhost:3000' } as any,
   );
 
