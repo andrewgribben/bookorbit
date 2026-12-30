@@ -19,6 +19,7 @@ import {
 } from './readwise.constants';
 import { ReadwiseRepository, type NewHighlightRow } from './readwise.repository';
 import { ReadwiseTokenService } from './readwise-token.service';
+import { ReadingServiceFeaturesService } from '../reading-services/reading-service-features.service';
 import { ReadingServiceCacheService } from '../reading-services/reading-service-cache.service';
 import { ReadingServiceLibraryScopeService } from '../reading-services/reading-service-library-scope.service';
 
@@ -47,6 +48,7 @@ export class ReadwiseSyncService {
     private readonly cache: ReadingServiceCacheService,
     private readonly ledgerBackfill: ReadwiseHighlightsLedgerBackfillService,
     private readonly libraryScopeService: ReadingServiceLibraryScopeService,
+    private readonly featuresService: ReadingServiceFeaturesService,
     @Inject(appConfig.KEY) private readonly appConfiguration: ConfigType<typeof appConfig>,
   ) {}
 
@@ -95,6 +97,8 @@ export class ReadwiseSyncService {
 
   /** Library ids where the `highlights` feature is effectively allowed; intersected with access. */
   private async resolveScopedLibraryIds(userId: number): Promise<number[]> {
+    const features = await this.featuresService.getFeatures(userId, 'readwise');
+    if (features.highlights === false) return [];
     return this.libraryScopeService.getEffectiveLibraryIdsForUserId(userId, 'readwise', 'highlights');
   }
 
